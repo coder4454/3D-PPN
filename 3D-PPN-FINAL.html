@@ -1,0 +1,1091 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D Pure Proportional Navigation &amp; 9-State EKF Simulator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['IBM Plex Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    html, body {
+      background-color: #050915;
+      color: #f4f4f5;
+      overflow-x: hidden;
+    }
+    .panel {
+      background-color: #0b1224;
+      border: 1px solid #1e2d4a;
+      border-radius: 0.75rem;
+    }
+    .field-input {
+      width: 100%;
+      background-color: #060b17;
+      color: #f8fafc;
+      border: 1px solid #263854;
+      border-radius: 0.45rem;
+      padding: 0.42rem 0.55rem;
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 0.8rem;
+    }
+    .field-input:focus {
+      outline: none;
+      border-color: #38bdf8;
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.22);
+    }
+    .mat-cell {
+      width: 100%;
+      background-color: #060b17;
+      color: #f8fafc;
+      border: 1px solid #293d5c;
+      border-radius: 0.35rem;
+      padding: 0.28rem 0.32rem;
+      text-align: center;
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 0.74rem;
+    }
+    .mat-cell-ro {
+      background-color: #0a1020;
+      color: #94a3b8;
+      border-color: #1b2840;
+      cursor: not-allowed;
+    }
+    .help-txt {
+      font-size: 0.69rem;
+      line-height: 1.3;
+      color: #94a3b8;
+      margin-top: 0.25rem;
+    }
+    .action-btn {
+      width: 100%;
+      height: 3.1rem;
+      padding: 0.72rem 1rem;
+      border-radius: 0.625rem;
+      font-size: 0.9rem;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 0.12s ease, filter 0.15s ease;
+    }
+    .action-btn:active { transform: scale(0.99); }
+    .btn-run {
+      background: linear-gradient(135deg, #dc2626 0%, #ef4444 60%, #b91c1c 100%);
+      color: #ffffff;
+      border: 1.5px solid #fca5a5;
+      box-shadow: 0 0 22px rgba(239, 68, 68, 0.42);
+    }
+    .btn-run:hover { filter: brightness(1.08); }
+    .btn-rand {
+      background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%);
+      color: #eff6ff;
+      border: 1px solid #60a5fa;
+    }
+    .btn-rand:hover { filter: brightness(1.1); }
+    .ctrl-btn {
+      background-color: #0f192e;
+      color: #f1f5f9;
+      border: 1px solid #334155;
+      border-radius: 0.5rem;
+      padding: 0.42rem 0.78rem;
+      font-size: 0.79rem;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .ctrl-btn:hover { background-color: #1e293b; }
+    .ctrl-btn.active {
+      background-color: #0284c7;
+      border-color: #7dd3fc;
+      color: #ffffff;
+    }
+    .replay-canvas {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 0.625rem;
+      cursor: grab;
+      background-color: #050914;
+    }
+    .replay-canvas:active { cursor: grabbing; }
+    .diag-canvas {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 0.5rem;
+      background-color: #060a14;
+    }
+    input[type="range"].scrub {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 6px;
+      border-radius: 999px;
+      background: #1e293b;
+      outline: none;
+    }
+    input[type="range"].scrub::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      background: #38bdf8;
+      border: 2px solid #050915;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-[#050915] text-zinc-100">
+  <header class="border-b border-slate-800/80 bg-[#050915]/95 sticky top-0 z-30 backdrop-blur">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <span class="inline-block w-2.5 h-2.5 rounded-full bg-rose-500 shadow-[0_0_12px_#ef4444]"></span>
+        <h1 class="text-lg sm:text-xl font-semibold tracking-tight text-white">
+          3D Pure Proportional Navigation &amp; 9-State EKF Simulator
+        </h1>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btnDlInputCsv" type="button" class="ctrl-btn">Download Input CSV</button>
+        <button id="btnDlAllInputCsv" type="button" class="ctrl-btn">Download All 16 Input CSVs</button>
+        <button id="btnDlOutputCsv" type="button" class="ctrl-btn">Download Output CSV</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+    <section class="panel p-4 sm:p-5 space-y-4">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+        <button id="btnRun" type="button" class="action-btn btn-run">Run 3D Simulation</button>
+        <button id="btnRandomCsv" type="button" class="action-btn btn-rand">Randomize CSV Data</button>
+        <button id="btnRandomMissile" type="button" class="action-btn btn-rand">Randomize Missile Data</button>
+      </div>
+
+      <div class="rounded-lg border border-slate-800 bg-[#060b17] px-3.5 py-2.5 text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2">
+        <span>
+          <strong class="text-cyan-300">Sensor Feed Notice:</strong>
+          Noisy target telemetry with dropouts and outlier spikes is randomized in the background. Interceptor launches from the Home Base Station.
+        </span>
+        <span id="csvBadge" class="font-mono text-cyan-300">CSV #1 / 16</span>
+      </div>
+
+      <div class="rounded-lg border border-sky-500/35 bg-sky-950/25 px-3.5 py-2.5 text-xs text-slate-200 leading-relaxed">
+        <strong class="text-sky-300">Closed-Loop Architecture Note:</strong>
+        At every timestep, the <strong>Extended Kalman Filter (EKF)</strong> is applied to the <strong>noisy sensor data</strong> (handling dropouts and NIS-gated outliers) to estimate the target&rsquo;s state. That filtered estimate is then fed into the <strong>3D Pure Proportional Navigation (PPN) calculator</strong> to compute the missile&rsquo;s lateral acceleration command, and <strong>this loop continues</strong> until interception or end of pass.
+      </div>
+
+      <div id="outcomeBanner" class="hidden rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-slate-900/70 border-slate-700">
+        <div class="flex items-center gap-3">
+          <span id="outcomeDot" class="w-3.5 h-3.5 rounded-full bg-amber-400"></span>
+          <span id="outcomeTitle" class="font-mono text-sm sm:text-base font-bold tracking-wide text-white"></span>
+        </div>
+        <span id="outcomeMeta" class="font-mono text-xs text-slate-300"></span>
+      </div>
+    </section>
+
+    <section class="panel overflow-hidden">
+      <button id="btnToggleSensorBox" type="button" class="w-full px-5 py-3.5 bg-[#091021] hover:bg-[#0e1830] border-b border-slate-800 flex items-center justify-between text-left">
+        <div>
+          <span class="text-sm font-semibold text-cyan-300">Sensor Telemetry, Randomized Values &amp; 3x3 EKF Matrices</span>
+          <p class="text-xs text-slate-400">Click to hide or show sensor/matrix inputs. P, R, and Q are editable 3x3 grids; S is computed read-only.</p>
+        </div>
+        <span id="sensorBoxArrow" class="font-mono text-xs px-2.5 py-1 rounded bg-slate-800 text-sky-300 border border-slate-700">HIDE</span>
+      </button>
+
+      <div id="sensorInputBody" class="p-4 sm:p-6 space-y-6">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div>
+            <label for="rmx" class="block text-xs text-slate-200 mb-1">Home Base X (m)</label>
+            <input id="rmx" type="number" step="any" class="field-input" value="0" />
+            <p class="help-txt">Launch coordinates of the Home Base Station.</p>
+          </div>
+          <div>
+            <label for="rmy" class="block text-xs text-slate-200 mb-1">Home Base Y (m)</label>
+            <input id="rmy" type="number" step="any" class="field-input" value="0" />
+            <p class="help-txt">Crossrange launch pad offset.</p>
+          </div>
+          <div>
+            <label for="rmz" class="block text-xs text-slate-200 mb-1">Home Base Z (m)</label>
+            <input id="rmz" type="number" step="any" class="field-input" value="0" />
+            <p class="help-txt">Launch elevation of the base station.</p>
+          </div>
+          <div>
+            <label for="gainN" class="block text-xs text-slate-200 mb-1">Navigation Gain (N)</label>
+            <input id="gainN" type="number" step="any" min="0.5" max="12" class="field-input" value="4.2" />
+            <p class="help-txt">PN gain scaling lateral accel by LOS rate.</p>
+          </div>
+          <div>
+            <label for="vmx" class="block text-xs text-slate-200 mb-1">Missile Vel X (m/s)</label>
+            <input id="vmx" type="number" step="any" class="field-input" value="280" />
+            <p class="help-txt">Initial X velocity component.</p>
+          </div>
+          <div>
+            <label for="vmy" class="block text-xs text-slate-200 mb-1">Missile Vel Y (m/s)</label>
+            <input id="vmy" type="number" step="any" class="field-input" value="45" />
+            <p class="help-txt">Initial Y velocity component.</p>
+          </div>
+          <div>
+            <label for="vmz" class="block text-xs text-slate-200 mb-1">Missile Vel Z (m/s)</label>
+            <input id="vmz" type="number" step="any" class="field-input" value="70" />
+            <p class="help-txt">Initial climb velocity component.</p>
+          </div>
+          <div>
+            <label for="maxG" class="block text-xs text-slate-200 mb-1">Max Lateral Accel (m/s^2)</label>
+            <input id="maxG" type="number" step="any" min="50" max="600" class="field-input" value="320" />
+            <p class="help-txt">Lateral G-load saturation limit.</p>
+          </div>
+        </div>
+
+        <div id="sensorSnapshotGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 font-mono text-xs"></div>
+
+        <div class="space-y-3 border-t border-slate-800/80 pt-5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-emerald-300">3x3 EKF Matrices</h3>
+            <div class="flex items-center gap-2 text-xs">
+              <label for="sScale" class="text-slate-300">S Scale Factor:</label>
+              <input id="sScale" type="number" step="0.1" min="0.1" max="5" value="1.0" class="field-input w-20 py-1" />
+            </div>
+          </div>
+          <div id="matrices3x3Grid" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel p-4 sm:p-5 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-xs font-mono text-slate-400 mr-1">View:</span>
+          <button type="button" class="ctrl-btn active" data-cam="iso">3D Iso</button>
+          <button type="button" class="ctrl-btn" data-cam="top">Top (X-Y)</button>
+          <button type="button" class="ctrl-btn" data-cam="side">Side (X-Z)</button>
+          <button type="button" class="ctrl-btn" data-cam="chase">Chase</button>
+          <button type="button" class="ctrl-btn active" id="btnToggleLoop">Loop: ON</button>
+          <button type="button" class="ctrl-btn" id="btnToggleOrbit">Auto-Orbit: ON</button>
+        </div>
+        <span id="statusBadge" class="font-mono text-xs px-2.5 py-0.5 rounded bg-slate-900 text-cyan-300 border border-slate-700">
+          3D GRAPH - LOOPING
+        </span>
+      </div>
+
+      <div class="rounded-xl overflow-hidden border border-slate-800">
+        <canvas id="replayCanvas" class="replay-canvas" width="1200" height="640"></canvas>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-3">
+        <button id="btnPlayPause" type="button" class="ctrl-btn">Pause</button>
+        <button id="btnReplay" type="button" class="ctrl-btn">Replay</button>
+        <input id="scrubSlider" type="range" min="0" max="99" value="0" class="scrub flex-1 min-w-[180px]" />
+        <span id="replayTime" class="font-mono text-xs text-slate-300">t = 0.00 s</span>
+      </div>
+    </section>
+
+    <section id="plotsGrid" class="grid grid-cols-1 lg:grid-cols-2 gap-5"></section>
+  </main>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const G_CONST = 9.80665;
+      const HIT_RADIUS = 65.0;
+      const NIS_GATE = 21.666;
+      const CSV_COUNT = 16;
+
+      const PLOT_TITLES = [
+        "1. Range to Target vs. Time (m)",
+        "2. Closing Velocity vs. Time (m/s)",
+        "3. NIS Outlier Gating (df = 9, Gate = 21.67)",
+        "4. Lateral Acceleration Magnitude (m/s^2 & g)",
+        "5. Line-of-Sight Rate |w| (rad/s)",
+        "6. EKF Error vs. Raw Sensor Noise (m)",
+      ];
+
+      const $ = (id) => document.getElementById(id);
+
+      function init3x3Matrices() {
+        const specs = [
+          { key: "P", title: "P0 (Editable)", editable: true, init: [[200,0,0],[0,200,0],[0,0,200]], desc: "Initial covariance." },
+          { key: "R", title: "R (Editable)", editable: true, init: [[144,0,0],[0,144,0],[0,0,144]], desc: "Sensor noise covariance." },
+          { key: "Q", title: "Q (Editable)", editable: true, init: [[4,0,0],[0,4,0],[0,0,4]], desc: "Process noise covariance." },
+          { key: "S", title: "S (Read-Only)", editable: false, init: [[0,0,0],[0,0,0],[0,0,0]], desc: "Computed innovation cov." },
+        ];
+        $("matrices3x3Grid").innerHTML = specs.map((m) => `
+          <div class="rounded-lg border border-slate-800 bg-[#060b17] p-3 space-y-2">
+            <div class="text-xs font-semibold ${m.editable ? 'text-emerald-300' : 'text-sky-300'}">${m.title}</div>
+            <div class="grid grid-cols-3 gap-1.5">
+              ${[0,1,2].map((r)=>[0,1,2].map((c)=>`
+                <input id="mat_${m.key}_${r}_${c}" type="number" step="any"
+                  class="mat-cell ${m.editable ? '' : 'mat-cell-ro'}"
+                  value="${m.init[r][c]}" ${m.editable ? '' : 'readonly'} />
+              `).join("")).join("")}
+            </div>
+            <p class="help-txt">${m.desc}</p>
+          </div>
+        `).join("");
+      }
+
+      function read3x3(key, fallback) {
+        const M = [[0,0,0],[0,0,0],[0,0,0]];
+        for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+          const v = parseFloat($(`mat_${key}_${r}_${c}`).value);
+          M[r][c] = Number.isFinite(v) ? v : fallback[r][c];
+        }
+        return M;
+      }
+      function write3x3(key, M) {
+        for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+          $(`mat_${key}_${r}_${c}`).value = Number(M[r][c]).toFixed(1);
+        }
+      }
+
+      function makeRng(seed) {
+        let s = seed >>> 0;
+        return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+      }
+      function randnFrom(rng) {
+        let u = 0, v = 0;
+        while (u === 0) u = rng();
+        while (v === 0) v = rng();
+        return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+      }
+
+      function buildCsvPool() { const pool = [];
+        for (let idx = 0; idx < CSV_COUNT; idx++) {
+          const rng = makeRng(2026414 + idx * 9173);
+          const dt = 0.08, nSteps = 100;
+          const r0 = [1400 + rng() * 600, -320 + rng() * 760, 420 + rng() * 420];
+          const v0 = [-115 - rng() * 50, -40 + rng() * 80, -22 + rng() * 40];
+          const axA = 5 + rng() * 7, ayA = 6 + rng() * 7, azA = 2.5 + rng() * 4.5;
+          const posSigma = +(9 + rng() * 7).toFixed(2);
+          const velSigma = +(2.6 + rng() * 2.2).toFixed(2);
+          const accSigma = +(1.5 + rng() * 1.4).toFixed(2);
+          const drop1 = Math.floor(nSteps * (0.2 + rng() * 0.09));
+          const drop2 = Math.floor(nSteps * (0.58 + rng() * 0.09));
+          const outlier = Math.floor(nSteps * (0.4 + rng() * 0.08));
+
+          const truth = [], meas = [];
+          let rt = [...r0], vt = [...v0];
+          for (let i = 0; i < nSteps; i++) {
+            const t = i * dt;
+            const at = [axA * Math.sin(0.45 * t + idx), ayA * Math.cos(0.38 * t), azA * Math.sin(0.32 * t + 0.5)];
+            if (i > 0) {
+              const ap = truth[i - 1].a;
+              vt = vt.map((v, k) => v + 0.5 * (ap[k] + at[k]) * dt);
+              rt = rt.map((r, k) => r + vt[k] * dt + 0.5 * ap[k] * dt * dt);
+            }
+            truth.push({ t, r: [...rt], v: [...vt], a: [...at] });
+            const valid = (i > 0 && ((i >= drop1 && i < drop1 + 5) || (i >= drop2 && i < drop2 + 4))) ? 0 : 1;
+            const z = [
+              rt[0] + randnFrom(rng) * posSigma, rt[1] + randnFrom(rng) * posSigma, rt[2] + randnFrom(rng) * posSigma,
+              vt[0] + randnFrom(rng) * velSigma, vt[1] + randnFrom(rng) * velSigma, vt[2] + randnFrom(rng) * velSigma,
+              at[0] + randnFrom(rng) * accSigma, at[1] + randnFrom(rng) * accSigma, at[2] + randnFrom(rng) * accSigma,
+            ];
+            if (i === outlier) { z[0] += 195; z[1] -= 165; z[2] += 145; }
+            meas.push({ t, z, valid });
+          }
+          pool.push({ id: idx + 1, dt, nSteps, posSigma, velSigma, accSigma, drop1, drop2, outlier, truth, meas });
+        }
+        return pool;
+      }
+
+      const CSV_POOL = buildCsvPool();
+      let activeCsvIdx = 0;
+
+      const dot3 = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+      const cross3 = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+      const norm3 = (a) => Math.hypot(a[0], a[1], a[2]);
+      const eye = (n) => Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
+      const diag = (arr) => Array.from({ length: arr.length }, (_, i) => Array.from({ length: arr.length }, (_, j) => (i === j ? arr[i] : 0)));
+      const matVec = (A, x) => A.map((row) => row.reduce((s, v, j) => s + v * x[j], 0));
+      const matT = (A) => A[0].map((_, j) => A.map((row) => row[j]));
+      const matAdd = (A, B) => A.map((row, i) => row.map((v, j) => v + B[i][j]));
+      const matSub = (A, B) => A.map((row, i) => row.map((v, j) => v - B[i][j]));
+      const matSym = (A) => A.map((row, i) => row.map((v, j) => 0.5 * (v + A[j][i])));
+      function matMul(A, B) {
+        const out = Array.from({ length: A.length }, () => Array(B[0].length).fill(0));
+        for (let i = 0; i < A.length; i++) for (let k = 0; k < B.length; k++) {
+          const aik = A[i][k];
+          for (let j = 0; j < B[0].length; j++) out[i][j] += aik * B[k][j];
+        }
+        return out;
+      }
+      function invertMatrix(M) {
+        const n = M.length;
+        const aug = M.map((row, i) => [...row, ...Array.from({ length: n }, (_, j) => (i === j ? 1 : 0))]);
+        for (let col = 0; col < n; col++) {
+          let pr = col, mv = Math.abs(aug[col][col]);
+          for (let r = col + 1; r < n; r++) if (Math.abs(aug[r][col]) > mv) { mv = Math.abs(aug[r][col]); pr = r; }
+          if (mv < 1e-12) return Array.from({ length: n }, () => Array(n).fill(0));
+          if (pr !== col) [aug[col], aug[pr]] = [aug[pr], aug[col]];
+          const p = aug[col][col];
+          for (let j = 0; j < 2 * n; j++) aug[col][j] /= p;
+          for (let r = 0; r < n; r++) {
+            if (r === col) continue;
+            const f = aug[r][col];
+            for (let j = 0; j < 2 * n; j++) aug[r][j] -= f * aug[col][j];
+          }
+        }
+        return aug.map((row) => row.slice(n));
+      }
+
+      function syncMatricesFromCsv(csv) {
+        const p2 = +(csv.posSigma ** 2).toFixed(1);
+        write3x3("P", [[200,0,0],[0,200,0],[0,0,200]]);
+        write3x3("R", [[p2,0,0],[0,p2,0],[0,0,p2]]);
+        write3x3("Q", [[4,0,0],[0,4,0],[0,0,4]]);
+      }
+
+      function readConfig() {
+        const g = (id, d) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? v : d; };
+        return {
+          rmx: g("rmx", 0), rmy: g("rmy", 0), rmz: g("rmz", 0),
+          vmx: g("vmx", 280), vmy: g("vmy", 45), vmz: g("vmz", 70),
+          gainN: Math.max(0.5, g("gainN", 4.2)),
+          maxA: Math.max(50, g("maxG", 320)),
+          sScale: Math.max(0.1, g("sScale", 1.0)),
+          P3: read3x3("P", [[200,0,0],[0,200,0],[0,0,200]]),
+          R3: read3x3("R", [[144,0,0],[0,144,0],[0,0,144]]),
+          Q3: read3x3("Q", [[4,0,0],[0,4,0],[0,0,4]]),
+        };
+      }
+
+      function randomizeMissileForCsv() {
+        const csv = CSV_POOL[activeCsvIdx];
+        const hitBias = Math.random() < 0.8;
+        const rmx = Math.round(-160 + Math.random() * 320);
+        const rmy = Math.round(-160 + Math.random() * 320);
+        const rmz = 0;
+        const aim = csv.truth[Math.min(csv.nSteps - 1, 52)].r;
+        const dx = aim[0] - rmx, dy = aim[1] - rmy, dz = aim[2] - rmz;
+        const dist = Math.max(1, Math.hypot(dx, dy, dz));
+        const speed = hitBias ? (315 + Math.random() * 75) : (170 + Math.random() * 35);
+        const jitter = hitBias ? 20 : 95;
+        $("rmx").value = rmx; $("rmy").value = rmy; $("rmz").value = rmz;
+        $("vmx").value = Math.round((dx / dist) * speed + (Math.random() - 0.5) * jitter);
+        $("vmy").value = Math.round((dy / dist) * speed + (Math.random() - 0.5) * jitter);
+        $("vmz").value = Math.round((dz / dist) * speed + (Math.random() - 0.5) * jitter);
+        $("gainN").value = hitBias ? (3.8 + Math.random() * 1.4).toFixed(1) : (2.0 + Math.random() * 0.6).toFixed(1);
+        $("maxG").value = hitBias ? 330 : 115;
+      }
+
+      function runSim(cfg, csv) {
+        const dt = csv.dt, H = eye(9), I9 = eye(9);
+        const Q = diag([cfg.Q3[0][0], cfg.Q3[1][1], cfg.Q3[2][2], 2, 2, 2, 3, 3, 3]);
+        const R = diag([
+          Math.max(0.01, cfg.R3[0][0]), Math.max(0.01, cfg.R3[1][1]), Math.max(0.01, cfg.R3[2][2]),
+          csv.velSigma**2, csv.velSigma**2, csv.velSigma**2,
+          csv.accSigma**2, csv.accSigma**2, csv.accSigma**2,
+        ]);
+        let P = diag([cfg.P3[0][0], cfg.P3[1][1], cfg.P3[2][2], 50, 50, 50, 25, 25, 25]);
+        for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+          if (r !== c) { P[r][c] = cfg.P3[r][c]; R[r][c] = cfg.R3[r][c]; Q[r][c] = cfg.Q3[r][c]; }
+        }
+        const F = eye(9);
+        for (let k = 0; k < 3; k++) { F[k][k+3] = dt; F[k+3][k+6] = dt; F[k][k+6] = 0.5 * dt * dt; }
+        const FT = matT(F), HT = matT(H);
+
+        let rm = [cfg.rmx, cfg.rmy, cfg.rmz], vm = [cfg.vmx, cfg.vmy, cfg.vmz];
+        let xHat = [...csv.meas[0].z];
+        const rows = [];
+        let minRange = Infinity, minIdx = 0;
+        let S3 = [[0,0,0],[0,0,0],[0,0,0]];
+
+        for (let i = 0; i < csv.nSteps; i++) {
+          const { t, z, valid } = csv.meas[i];
+          const tr = csv.truth[i].r;
+          if (i > 0) { xHat = matVec(F, xHat); P = matSym(matAdd(matMul(matMul(F, P), FT), Q)); }
+          let nis = 0, updated = 0;
+          if (valid === 1) {
+            const hx = matVec(H, xHat);
+            const y = z.map((v, k) => v - hx[k]);
+            const Sraw = matSym(matAdd(matMul(matMul(H, P), HT), R));
+            const S = Sraw.map((row) => row.map((v) => v * cfg.sScale));
+            if (i === 1 || i === 0) for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) S3[r][c] = S[r][c];
+            const Sinv = invertMatrix(S);
+            const Sy = matVec(Sinv, y);
+            nis = y.reduce((s, v, k) => s + v * Sy[k], 0);
+            if (nis <= NIS_GATE) {
+              const K = matMul(matMul(P, HT), Sinv);
+              const Ky = matVec(K, y);
+              for (let k = 0; k < 9; k++) xHat[k] += Ky[k];
+              P = matSym(matMul(matSub(I9, matMul(K, H)), P));
+              updated = 1;
+            }
+          }
+          const rRel = [xHat[0]-rm[0], xHat[1]-rm[1], xHat[2]-rm[2]];
+          const vRel = [xHat[3]-vm[0], xHat[4]-vm[1], xHat[5]-vm[2]];
+          const range = Math.max(1e-6, norm3(rRel));
+          if (range < minRange) { minRange = range; minIdx = i; }
+          const uLos = rRel.map((v) => v / range);
+          const omega = cross3(rRel, vRel).map((v) => v / (range * range));
+          const vClose = -dot3(rRel, vRel) / range;
+          const uM = vm.map((v) => v / Math.max(1e-6, norm3(vm)));
+          const aCmd = cross3(omega, uLos).map((v) => cfg.gainN * vClose * v);
+          const aPar = dot3(aCmd, uM);
+          let aM = aCmd.map((v, k) => v - aPar * uM[k]);
+          const aNorm = norm3(aM);
+          if (aNorm > cfg.maxA) aM = aM.map((v) => v * (cfg.maxA / aNorm));
+          if (i > 0) {
+            for (let k = 0; k < 3; k++) { vm[k] += aM[k] * dt; rm[k] += vm[k] * dt; }
+          }
+          rows.push({
+            t, range, vClose, omegaMag: norm3(omega), nis, valid, updated,
+            rmx: rm[0], rmy: rm[1], rmz: rm[2], vmx: vm[0], vmy: vm[1], vmz: vm[2],
+            amx: aM[0], amy: aM[1], amz: aM[2], amag: norm3(aM),
+            xhat_x: xHat[0], xhat_y: xHat[1], xhat_z: xHat[2],
+            xhat_vx: xHat[3], xhat_vy: xHat[4], xhat_vz: xHat[5],
+            zx: z[0], zy: z[1], zz: z[2],
+            errEkf: norm3([xHat[0]-tr[0], xHat[1]-tr[1], xHat[2]-tr[2]]),
+            errRaw: norm3([z[0]-tr[0], z[1]-tr[1], z[2]-tr[2]]),
+          });
+        }
+        return { cfg, csv, rows, n: rows.length, minRange, minIdx, S3, intercepted: minRange <= HIT_RADIUS };
+      }
+
+      let sim = null, isPlaying = true, loopEnabled = true, autoOrbit = true, camMode = "iso";
+      let camAzim = -0.78, camElev = 0.38, playhead = 0, pauseTimer = 0, lastTs = 0, outcomeRevealed = false;
+      let isDragging = false, dragX = 0, dragY = 0;
+
+      const SPARKS = Array.from({ length: 44 }, (_, i) => {
+        const a = (i / 44) * Math.PI * 2 + (i % 5) * 0.17;
+        const e = -0.7 + (i % 11) * 0.14;
+        return [Math.cos(e)*Math.cos(a), Math.cos(e)*Math.sin(a), Math.sin(e), 0.55 + (i % 7) * 0.14];
+      });
+
+      function project3D(pt, cx, cy, cz, scale, azim, elev, W, H) {
+        const x = pt[0]-cx, y = pt[1]-cy, z = pt[2]-cz;
+        const ca = Math.cos(azim), sa = Math.sin(azim), ce = Math.cos(elev), se = Math.sin(elev);
+        const rx = x*ca - y*sa, ry = x*sa + y*ca;
+        const py = ry*se + z*ce, depth = ry*ce - z*se;
+        const persp = 1.0 / (1.0 + depth * 0.00022);
+        return [W * 0.5 + rx * scale * persp, H * 0.57 - py * scale * persp, depth];
+      }
+
+      function drawThinArrow3D(ctx, p0, p1, color, lw) {
+        ctx.save(); ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = lw;
+        ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.stroke();
+        const ang = Math.atan2(p1[1]-p0[1], p1[0]-p0[0]);
+        ctx.beginPath();
+        ctx.moveTo(p1[0], p1[1]);
+        ctx.lineTo(p1[0]-5.5*Math.cos(ang-0.45), p1[1]-5.5*Math.sin(ang-0.45));
+        ctx.lineTo(p1[0]-5.5*Math.cos(ang+0.45), p1[1]-5.5*Math.sin(ang+0.45));
+        ctx.closePath(); ctx.fill();
+        ctx.restore();
+      }
+
+      function drawHomeBase(ctx, proj, basePos, floorZ, span, nowSec) {
+        const pGround = proj([basePos[0], basePos[1], floorZ]);
+        const pPad = proj(basePos);
+        ctx.save();
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.55)";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.ellipse(pGround[0], pGround[1], 24, 11, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = "rgba(125, 211, 252, 0.4)";
+        ctx.beginPath();
+        ctx.moveTo(pGround[0], pGround[1]);
+        ctx.lineTo(pPad[0], pPad[1]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = "#1e293b";
+        ctx.strokeStyle = "#64748b";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(pGround[0] - 18, pGround[1] - 10, 36, 12, 3);
+        ctx.fill(); ctx.stroke();
+
+        ctx.fillStyle = "#0ea5e9";
+        ctx.beginPath();
+        ctx.arc(pGround[0] + 12, pGround[1] - 10, 6.5, Math.PI, 0);
+        ctx.fill();
+
+        ctx.strokeStyle = "rgba(34, 211, 238, 0.45)";
+        ctx.beginPath();
+        ctx.arc(pGround[0] + 12, pGround[1] - 10, 15, (nowSec * 2.2) % (Math.PI * 2), ((nowSec * 2.2) % (Math.PI * 2)) + 0.9);
+        ctx.stroke();
+
+        ctx.fillStyle = "#bae6fd";
+        ctx.font = "600 11px 'IBM Plex Mono', monospace";
+        ctx.fillText("HOME BASE", pGround[0] - 34, pGround[1] + 22);
+        ctx.restore();
+      }
+
+      function drawMissileSprite(ctx, pt, vel, proj, nowSec) {
+        const p0 = proj(pt);
+        const pAhead = proj([pt[0] + vel[0]*0.12, pt[1] + vel[1]*0.12, pt[2] + vel[2]*0.12]);
+        const ang = Math.atan2(pAhead[1] - p0[1], pAhead[0] - p0[0]);
+
+        ctx.save();
+        ctx.translate(p0[0], p0[1]);
+        ctx.rotate(ang);
+
+        const flameLen = 14 + Math.sin(nowSec * 38) * 4.5;
+        const grad = ctx.createLinearGradient(-10, 0, -10 - flameLen, 0);
+        grad.addColorStop(0, "#ffffff");
+        grad.addColorStop(0.35, "#facc15");
+        grad.addColorStop(1, "rgba(249,115,22,0)");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(-10, -3.5);
+        ctx.lineTo(-10 - flameLen, 0);
+        ctx.lineTo(-10, 3.5);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = "#e0f2fe";
+        ctx.strokeStyle = "#00e5ff";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(15, 0);
+        ctx.lineTo(4, -4.2);
+        ctx.lineTo(-11, -4.2);
+        ctx.lineTo(-14, -8.5);
+        ctx.lineTo(-9, 0);
+        ctx.lineTo(-14, 8.5);
+        ctx.lineTo(-11, 4.2);
+        ctx.lineTo(4, 4.2);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+
+        ctx.restore();
+      }
+
+      function drawFighterJetSprite(ctx, pt, vel, proj) {
+        const p0 = proj(pt);
+        const pAhead = proj([pt[0] + vel[0]*0.12, pt[1] + vel[1]*0.12, pt[2] + vel[2]*0.12]);
+        const ang = Math.atan2(pAhead[1] - p0[1], pAhead[0] - p0[0]);
+
+        ctx.save();
+        ctx.translate(p0[0], p0[1]);
+        ctx.rotate(ang);
+
+        ctx.fillStyle = "#fda4af";
+        ctx.strokeStyle = "#ff3b6b";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(18, 0);
+        ctx.lineTo(6, -3.8);
+        ctx.lineTo(-9, -15.5);
+        ctx.lineTo(-14, -14.5);
+        ctx.lineTo(-10, -4.5);
+        ctx.lineTo(-17, -9.5);
+        ctx.lineTo(-15, 0);
+        ctx.lineTo(-17, 9.5);
+        ctx.lineTo(-10, 4.5);
+        ctx.lineTo(-14, 14.5);
+        ctx.lineTo(-9, 15.5);
+        ctx.lineTo(6, 3.8);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath();
+        ctx.ellipse(5, 0, 5.5, 2.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      function revealOutcomeIfReady(idx) {
+        if (!sim) return;
+        const reached = sim.intercepted ? idx >= sim.minIdx : idx >= sim.n - 1;
+        if (!reached || outcomeRevealed) return;
+        outcomeRevealed = true;
+        const banner = $("outcomeBanner"), title = $("outcomeTitle"), dot = $("outcomeDot"), meta = $("outcomeMeta");
+        banner.classList.remove("hidden");
+        if (sim.intercepted) {
+          banner.className = "rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-orange-950/60 border-orange-400/75";
+          dot.className = "w-3.5 h-3.5 rounded-full bg-amber-400 shadow-[0_0_14px_#fb923c]";
+          title.className = "font-mono text-sm sm:text-base font-bold tracking-wide text-amber-300";
+          title.textContent = "INTERCEPTION SUCCESSFUL - FIGHTER JET NEUTRALIZED";
+        } else {
+          banner.className = "rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 bg-rose-950/55 border-rose-500/65";
+          dot.className = "w-3.5 h-3.5 rounded-full bg-rose-500 shadow-[0_0_12px_#f43f5e]";
+          title.className = "font-mono text-sm sm:text-base font-bold tracking-wide text-rose-300";
+          title.textContent = "INTERCEPTION FAILED - FIGHTER JET EVADED";
+        }
+        meta.textContent = `Closest Approach: ${sim.minRange.toFixed(1)} m (Hit Radius: ${HIT_RADIUS} m)`;
+      }
+
+      function renderGraph3D(head, nowSec) {
+        if (!sim) return; const canvas = $("replayCanvas"), ctx = canvas.getContext("2d");
+        const W = canvas.width, H = canvas.height;
+        const { rows, n, minIdx, intercepted, cfg } = sim;
+        const idx = Math.min(n - 1, Math.max(0, Math.floor(head)));
+        const row = rows[idx];
+        revealOutcomeIfReady(idx);
+
+        ctx.fillStyle = "#050914";
+        ctx.fillRect(0, 0, W, H);
+
+        let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity,minZ=Infinity,maxZ=-Infinity;
+        for (const r of rows) {
+          minX=Math.min(minX,r.rmx,r.xhat_x); maxX=Math.max(maxX,r.rmx,r.xhat_x);
+          minY=Math.min(minY,r.rmy,r.xhat_y); maxY=Math.max(maxY,r.rmy,r.xhat_y);
+          minZ=Math.min(minZ,r.rmz,r.xhat_z); maxZ=Math.max(maxZ,r.rmz,r.xhat_z);
+        }
+        const floorZ = Math.min(0, minZ - 120);
+        let cx = 0.5*(minX+maxX), cy = 0.5*(minY+maxY), cz = 0.5*(floorZ+maxZ);
+        let span = Math.max(520, maxX-minX, maxY-minY, maxZ-floorZ);
+        if (camMode === "chase") {
+          cx = row.rmx*0.55 + row.xhat_x*0.45; cy = row.rmy*0.55 + row.xhat_y*0.45; cz = row.rmz*0.55 + row.xhat_z*0.45;
+          span = Math.max(420, row.range * 1.45);
+        }
+        const scale = Math.min(W, H) * 0.62 / span;
+        const proj = (p) => project3D(p, cx, cy, cz, scale, camAzim, camElev, W, H);
+
+        const gx0 = minX - 220, gx1 = maxX + 220;
+        const gy0 = minY - 220, gy1 = maxY + 220;
+        const gz0 = floorZ, gz1 = maxZ + 180;
+
+        const w1a = proj([gx0, gy1, gz0]), w1b = proj([gx1, gy1, gz0]), w1c = proj([gx1, gy1, gz1]), w1d = proj([gx0, gy1, gz1]);
+        ctx.fillStyle = "rgba(15, 23, 42, 0.36)";
+        ctx.beginPath(); ctx.moveTo(w1a[0],w1a[1]); ctx.lineTo(w1b[0],w1b[1]); ctx.lineTo(w1c[0],w1c[1]); ctx.lineTo(w1d[0],w1d[1]); ctx.closePath(); ctx.fill();
+
+        const w2a = proj([gx0, gy0, gz0]), w2b = proj([gx0, gy1, gz0]), w2c = proj([gx0, gy1, gz1]), w2d = proj([gx0, gy0, gz1]);
+        ctx.fillStyle = "rgba(15, 23, 42, 0.25)";
+        ctx.beginPath(); ctx.moveTo(w2a[0],w2a[1]); ctx.lineTo(w2b[0],w2b[1]); ctx.lineTo(w2c[0],w2c[1]); ctx.lineTo(w2d[0],w2d[1]); ctx.closePath(); ctx.fill();
+
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.16)";
+        ctx.lineWidth = 1;
+        for (let k = 0; k <= 8; k++) {
+          const u = k / 8;
+          const a = proj([gx0 + u*(gx1-gx0), gy0, gz0]), b = proj([gx0 + u*(gx1-gx0), gy1, gz0]);
+          ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]); ctx.stroke();
+          const c = proj([gx0, gy0 + u*(gy1-gy0), gz0]), d = proj([gx1, gy0 + u*(gy1-gy0), gz0]);
+          ctx.beginPath(); ctx.moveTo(c[0],c[1]); ctx.lineTo(d[0],d[1]); ctx.stroke();
+        }
+
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.11)";
+        for (let k = 1; k <= 4; k++) {
+          const zVal = gz0 + (k / 4) * (gz1 - gz0);
+          const pA = proj([gx0, gy1, zVal]), pB = proj([gx1, gy1, zVal]);
+          ctx.beginPath(); ctx.moveTo(pA[0],pA[1]); ctx.lineTo(pB[0],pB[1]); ctx.stroke();
+        }
+
+        const corners = [
+          [gx0,gy0,gz0],[gx1,gy0,gz0],[gx1,gy1,gz0],[gx0,gy1,gz0],
+          [gx0,gy0,gz1],[gx1,gy0,gz1],[gx1,gy1,gz1],[gx0,gy1,gz1],
+        ].map(proj);
+        const edges = [
+          [0,1],[1,2],[2,3],[3,0],
+          [4,5],[5,6],[6,7],[7,4],
+          [0,4],[1,5],[2,6],[3,7],
+        ];
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.28)";
+        ctx.lineWidth = 1.1;
+        for (const [i0, i1] of edges) {
+          ctx.beginPath(); ctx.moveTo(corners[i0][0],corners[i0][1]); ctx.lineTo(corners[i1][0],corners[i1][1]); ctx.stroke();
+        }
+
+        const drawAxis = (pStart, pEnd, color, label) => {
+          const a = proj(pStart), b = proj(pEnd);
+          ctx.save(); ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 2.2;
+          ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]); ctx.stroke();
+          ctx.font = "600 12px 'IBM Plex Mono', monospace";
+          ctx.fillText(label, b[0] + 6, b[1] + 4);
+          ctx.restore();
+        };
+        drawAxis([gx0,gy0,gz0], [gx1,gy0,gz0], "#f87171", "X (m)");
+        drawAxis([gx0,gy0,gz0], [gx0,gy1,gz0], "#4ade80", "Y (m)");
+        drawAxis([gx0,gy0,gz0], [gx0,gy0,gz1], "#38bdf8", "Z Alt (m)");
+
+        ctx.save();
+        ctx.setLineDash([3, 4]);
+        ctx.strokeStyle = "rgba(0, 229, 255, 0.22)";
+        ctx.beginPath();
+        for (let i = 0; i <= idx; i++) {
+          const p = proj([rows[i].rmx, rows[i].rmy, gz0]);
+          i === 0 ? ctx.moveTo(p[0],p[1]) : ctx.lineTo(p[0],p[1]);
+        }
+        ctx.stroke();
+        ctx.strokeStyle = "rgba(255, 59, 107, 0.22)";
+        ctx.beginPath();
+        for (let i = 0; i <= idx; i++) {
+          const p = proj([rows[i].xhat_x, rows[i].xhat_y, gz0]);
+          i === 0 ? ctx.moveTo(p[0],p[1]) : ctx.lineTo(p[0],p[1]);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const pmFloor = proj([row.rmx, row.rmy, gz0]);
+        const ptFloor = proj([row.xhat_x, row.xhat_y, gz0]);
+        const pmNow = proj([row.rmx, row.rmy, row.rmz]);
+        const ptNow = proj([row.xhat_x, row.xhat_y, row.xhat_z]);
+        ctx.strokeStyle = "rgba(0, 229, 255, 0.45)";
+        ctx.beginPath(); ctx.moveTo(pmFloor[0],pmFloor[1]); ctx.lineTo(pmNow[0],pmNow[1]); ctx.stroke();
+        ctx.fillStyle = "rgba(0, 229, 255, 0.65)"; ctx.beginPath(); ctx.arc(pmFloor[0],pmFloor[1],3.2,0,Math.PI*2); ctx.fill();
+
+        ctx.strokeStyle = "rgba(255, 59, 107, 0.45)";
+        ctx.beginPath(); ctx.moveTo(ptFloor[0],ptFloor[1]); ctx.lineTo(ptNow[0],ptNow[1]); ctx.stroke();
+        ctx.fillStyle = "rgba(255, 59, 107, 0.65)"; ctx.beginPath(); ctx.arc(ptFloor[0],ptFloor[1],3.2,0,Math.PI*2); ctx.fill();
+        ctx.restore();
+
+        drawHomeBase(ctx, proj, [cfg.rmx, cfg.rmy, cfg.rmz], floorZ, span, nowSec);
+
+        for (let i = 0; i <= idx; i++) {
+          const r = rows[i], p = proj([r.zx, r.zy, r.zz]);
+          ctx.fillStyle = r.valid === 1 ? (r.updated === 1 ? "rgba(250,204,21,0.34)" : "rgba(239,68,68,0.65)") : "rgba(248,113,113,0.45)";
+          ctx.beginPath(); ctx.arc(p[0], p[1], 1.5, 0, Math.PI * 2); ctx.fill();
+        }
+
+        ctx.save(); ctx.shadowColor = "#00e5ff"; ctx.shadowBlur = 12;
+        ctx.strokeStyle = "#00e5ff"; ctx.lineWidth = 4.2; ctx.beginPath();
+        for (let i = 0; i <= idx; i++) {
+          const p = proj([rows[i].rmx, rows[i].rmy, rows[i].rmz]);
+          i === 0 ? ctx.moveTo(p[0],p[1]) : ctx.lineTo(p[0],p[1]);
+        }
+        ctx.stroke(); ctx.restore();
+
+        ctx.save(); ctx.shadowColor = "#ff3b6b"; ctx.shadowBlur = 12;
+        ctx.strokeStyle = "#ff3b6b"; ctx.lineWidth = 4.0; ctx.beginPath();
+        for (let i = 0; i <= idx; i++) {
+          const p = proj([rows[i].xhat_x, rows[i].xhat_y, rows[i].xhat_z]);
+          i === 0 ? ctx.moveTo(p[0],p[1]) : ctx.lineTo(p[0],p[1]);
+        }
+        ctx.stroke(); ctx.restore();
+
+        const pm = proj([row.rmx,row.rmy,row.rmz]), pt = proj([row.xhat_x,row.xhat_y,row.xhat_z]);
+        drawThinArrow3D(ctx, pm, proj([row.rmx+row.vmx*0.38, row.rmy+row.vmy*0.38, row.rmz+row.vmz*0.38]), "rgba(103,232,249,0.72)", 1.1);
+        drawThinArrow3D(ctx, pt, proj([row.xhat_x+row.xhat_vx*0.38, row.xhat_y+row.xhat_vy*0.38, row.xhat_z+row.xhat_vz*0.38]), "rgba(253,164,175,0.72)", 1.1);
+
+        drawMissileSprite(ctx, [row.rmx,row.rmy,row.rmz], [row.vmx,row.vmy,row.vmz], proj, nowSec);
+        drawFighterJetSprite(ctx, [row.xhat_x,row.xhat_y,row.xhat_z], [row.xhat_vx,row.xhat_vy,row.xhat_vz], proj);
+
+        if (intercepted && idx >= minIdx) {
+          const hi = rows[minIdx], ph = proj([hi.rmx,hi.rmy,hi.rmz]);
+          const age = Math.min(1.6, (idx - minIdx) * 0.14 + (nowSec % 0.6));
+          const rad = 30 + age * 62;
+          const fb = ctx.createRadialGradient(ph[0],ph[1],2,ph[0],ph[1],rad);
+          fb.addColorStop(0,"rgba(255,255,255,0.98)"); fb.addColorStop(0.25,"rgba(253,224,71,0.95)");
+          fb.addColorStop(0.58,"rgba(249,115,22,0.85)"); fb.addColorStop(1,"rgba(127,29,29,0)");
+          ctx.fillStyle = fb; ctx.beginPath(); ctx.arc(ph[0],ph[1],rad,0,Math.PI*2); ctx.fill();
+          for (const [sx,sy,sz,sp] of SPARKS) {
+            const pSp = proj([hi.rmx+sx*sp*190*age, hi.rmy+sy*sp*190*age, hi.rmz+sz*sp*190*age]);
+            ctx.fillStyle = sp > 1.0 ? "#fef08a" : "#fb923c";
+            ctx.beginPath(); ctx.arc(pSp[0],pSp[1],2.6,0,Math.PI*2); ctx.fill();
+          }
+        }
+
+        ctx.fillStyle = "rgba(6,11,23,0.82)"; ctx.strokeStyle = "rgba(148,163,184,0.28)";
+        ctx.beginPath(); ctx.roundRect(16, 16, 268, 72, 8); ctx.fill(); ctx.stroke();
+        ctx.font = "10.5px 'IBM Plex Mono', monospace";
+        ctx.fillStyle = "#67e8f9";
+        ctx.fillText(`MSL (${row.rmx.toFixed(0)}, ${row.rmy.toFixed(0)}, Z=${row.rmz.toFixed(0)}m)`, 28, 38);
+        ctx.fillStyle = "#fda4af";
+        ctx.fillText(`JET (${row.xhat_x.toFixed(0)}, ${row.xhat_y.toFixed(0)}, Z=${row.xhat_z.toFixed(0)}m)`, 28, 57);
+        ctx.fillStyle = "#cbd5e1";
+        ctx.fillText(`RNG ${row.range.toFixed(0)}m  |  EKF->PPN LOOP`, 28, 76);
+
+        ctx.fillStyle = "rgba(6,11,23,0.84)"; ctx.strokeStyle = "rgba(148,163,184,0.3)";
+        ctx.beginPath(); ctx.roundRect(W-236, 16, 220, 96, 8); ctx.fill(); ctx.stroke();
+        [
+          ["#00e5ff", "Missile + Plume"],
+          ["#ff3b6b", "Fighter Jet Target"],
+          ["#0ea5e9", "Home Base Station"],
+          ["rgba(250,204,21,0.7)", "Thin Sensor Noise"],
+        ].forEach(([col, txt], i) => {
+          ctx.fillStyle = col; ctx.beginPath(); ctx.arc(W-218, 35+i*20, 4, 0, Math.PI*2); ctx.fill();
+          ctx.fillStyle = "#e2e8f0"; ctx.font = "11px 'IBM Plex Mono', monospace"; ctx.fillText(txt, W-204, 39+i*20);
+        });
+
+        $("scrubSlider").max = String(n - 1);
+        $("scrubSlider").value = String(idx);
+        $("replayTime").textContent = `t = ${row.t.toFixed(2)} s`;
+      }
+
+      function initCards() {
+        const grid = $("plotsGrid");
+        grid.innerHTML = "";
+        PLOT_TITLES.forEach((title, idx) => {
+          const card = document.createElement("article");
+          card.className = "panel overflow-hidden";
+          card.innerHTML = `
+            <div class="px-4 py-2.5 border-b border-slate-800/80 bg-[#070d1c]">
+              <h2 class="text-xs sm:text-sm font-medium text-slate-200">${title}</h2>
+            </div>
+            <div class="p-3 bg-[#060a14]">
+              <canvas id="diag_${idx}" class="diag-canvas" width="680" height="270"></canvas>
+            </div>
+          `;
+          grid.appendChild(card);
+        });
+      }
+
+      function drawSeries(ctx, xArr, series, opts={}) {
+        const W=ctx.canvas.width, H=ctx.canvas.height, pad={l:58,r:16,t:28,b:34};
+        ctx.fillStyle="#060a14"; ctx.fillRect(0,0,W,H);
+        const xMin=xArr[0], xMax=xArr[xArr.length-1]||1;
+        let yMin=Infinity, yMax=-Infinity;
+        for (const s of series) for (const v of s.y) if (Number.isFinite(v)) { yMin=Math.min(yMin,v); yMax=Math.max(yMax,v); }
+        if (opts.hLine!==undefined) { yMin=Math.min(yMin,opts.hLine); yMax=Math.max(yMax,opts.hLine); }
+        if (Math.abs(yMax-yMin)<1e-9) { yMin-=1; yMax+=1; }
+        const yp=(yMax-yMin)*0.08; yMin-=yp; yMax+=yp;
+        const toX=(x)=>pad.l+((x-xMin)/(xMax-xMin||1))*(W-pad.l-pad.r);
+        const toY=(y)=>(H-pad.b)-((y-yMin)/(yMax-yMin||1))*(H-pad.t-pad.b);
+        ctx.strokeStyle="#172033"; ctx.font="10.5px 'IBM Plex Mono', monospace"; ctx.fillStyle="#94a3b8";
+        for (let i=0;i<=4;i++){const gy=pad.t+((H-pad.t-pad.b)*i)/4;ctx.beginPath();ctx.moveTo(pad.l,gy);ctx.lineTo(W-pad.r,gy);ctx.stroke();ctx.fillText((yMax-((yMax-yMin)*i)/4).toFixed(1),6,gy+3.5);}
+        if (opts.hLine!==undefined){const hy=toY(opts.hLine);ctx.save();ctx.setLineDash([5,4]);ctx.strokeStyle="#ef4444";ctx.lineWidth=1.4;ctx.beginPath();ctx.moveTo(pad.l,hy);ctx.lineTo(W-pad.r,hy);ctx.stroke();ctx.restore();}
+        for (const s of series){ctx.save();ctx.strokeStyle=s.color;ctx.lineWidth=2;if(s.dash)ctx.setLineDash(s.dash);ctx.beginPath();s.y.forEach((v,i)=>{const px=toX(xArr[i]),py=toY(v);i===0?ctx.moveTo(px,py):ctx.lineTo(px,py);});ctx.stroke();ctx.restore();}
+        let lx=pad.l;
+        for (const s of series){ctx.fillStyle=s.color;ctx.fillRect(lx,11,14,3);ctx.fillStyle="#e2e8f0";ctx.fillText(s.label,lx+18,15);lx+=s.label.length*7+30;}
+      }
+
+      function renderPlots() {
+        if (!sim) return;
+        const t = sim.rows.map((r) => r.t);
+        drawSeries($("diag_0").getContext("2d"), t, [{ label:"Range (m)", y:sim.rows.map((r)=>r.range), color:"#00e5ff" }]);
+        drawSeries($("diag_1").getContext("2d"), t, [{ label:"Closing Vel (m/s)", y:sim.rows.map((r)=>r.vClose), color:"#38bdf8" }]);
+        drawSeries($("diag_2").getContext("2d"), t, [{ label:"NIS", y:sim.rows.map((r)=>r.nis), color:"#facc15" }], { hLine:NIS_GATE });
+        drawSeries($("diag_3").getContext("2d"), t, [
+          { label:"m/s^2", y:sim.rows.map((r)=>r.amag), color:"#00e5ff" },
+          { label:"g-load", y:sim.rows.map((r)=>r.amag/G_CONST), color:"#4ade80", dash:[4,3] },
+        ]);
+        drawSeries($("diag_4").getContext("2d"), t, [{ label:"|w| (rad/s)", y:sim.rows.map((r)=>r.omegaMag), color:"#c084fc" }]);
+        drawSeries($("diag_5").getContext("2d"), t, [
+          { label:"Raw Noise Err", y:sim.rows.map((r)=>r.errRaw), color:"#facc15", dash:[4,3] },
+          { label:"EKF Err", y:sim.rows.map((r)=>r.errEkf), color:"#ff3b6b" },
+        ]);
+      }
+
+      function renderSensorSnapshot(csv) {
+        const z0 = csv.meas[0].z;
+        const items = [
+          ["Pos Noise sigma", `${csv.posSigma} m`],
+          ["Vel / Acc Noise sigma", `${csv.velSigma} m/s - ${csv.accSigma} m/s^2`],
+          ["Dropout Windows", `t=${(csv.drop1*csv.dt).toFixed(1)}s & ${(csv.drop2*csv.dt).toFixed(1)}s`],
+          ["Sample z0 (m)", `${z0[0].toFixed(0)}, ${z0[1].toFixed(0)}, ${z0[2].toFixed(0)}`],
+        ];
+        $("sensorSnapshotGrid").innerHTML = items.map(([k,v])=>`
+          <div class="rounded-lg border border-slate-800 bg-[#060b17] px-3 py-2">
+            <div class="text-slate-400">${k}</div>
+            <div class="text-amber-300 font-semibold mt-0.5">${v}</div>
+          </div>
+        `).join("");
+      }
+
+      function runCurrent(resetMatrices = false) {
+        const csv = CSV_POOL[activeCsvIdx];
+        if (resetMatrices) syncMatricesFromCsv(csv);
+        const cfg = readConfig();
+        sim = runSim(cfg, csv);
+        write3x3("S", sim.S3);
+        playhead = 0; pauseTimer = 0; outcomeRevealed = false; isPlaying = true;
+        $("outcomeBanner").classList.add("hidden");
+        $("btnPlayPause").textContent = "Pause";
+        $("csvBadge").textContent = `CSV #${csv.id} / ${CSV_COUNT} (Background)`;
+        renderSensorSnapshot(csv);
+        renderPlots();
+        renderGraph3D(0, 0);
+      }
+
+      function downloadText(filename, text) {
+        const blob = new Blob([text], { type: "text/csv;charset=utf-8;" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob); a.download = filename; a.click();
+        URL.revokeObjectURL(a.href);
+      }
+      function formatInputCsv(csv) {
+        const hdr = "t,valid,zx,zy,zz,zvx,zvy,zvz,zax,zay,zaz\n";
+        return hdr + csv.meas.map((m) => [m.t.toFixed(3), m.valid, ...m.z.map((v)=>v.toFixed(4))].join(",")).join("\n");
+      }
+      function downloadOutputCsv() {
+        if (!sim) return;
+        const hdr = "t,range,nis,valid,updated,rmx,rmy,rmz,xhat_x,xhat_y,xhat_z,xhat_vx,xhat_vy,xhat_vz,zx,zy,zz,amx,amy,amz\n";
+        const body = sim.rows.map((r) => [
+          r.t.toFixed(3), r.range.toFixed(4), r.nis.toFixed(4), r.valid, r.updated,
+          r.rmx.toFixed(4), r.rmy.toFixed(4), r.rmz.toFixed(4),
+          r.xhat_x.toFixed(4), r.xhat_y.toFixed(4), r.xhat_z.toFixed(4),
+          r.xhat_vx.toFixed(4), r.xhat_vy.toFixed(4), r.xhat_vz.toFixed(4),
+          r.zx.toFixed(4), r.zy.toFixed(4), r.zz.toFixed(4),
+          r.amx.toFixed(4), r.amy.toFixed(4), r.amz.toFixed(4)
+        ].join(",")).join("\n");
+        downloadText("sim_out.csv", hdr + body);
+      }
+
+      function loop(ts) {
+        if (!lastTs) lastTs = ts;
+        const dtSec = Math.min(0.05, (ts - lastTs) / 1000);
+        lastTs = ts;
+        if (sim) {
+          if (isPlaying) {
+            if (playhead < sim.n - 1) {
+              playhead = Math.min(sim.n - 1, playhead + dtSec * 14);
+            } else if (loopEnabled) {
+              pauseTimer += dtSec;
+              if (pauseTimer >= 1.5) { playhead = 0; pauseTimer = 0; outcomeRevealed = false; $("outcomeBanner").classList.add("hidden"); }
+            } else {
+              isPlaying = false; $("btnPlayPause").textContent = "Play";
+            }
+          }
+          if (autoOrbit && !isDragging && camMode !== "top" && camMode !== "side") camAzim += dtSec * 0.16;
+          renderGraph3D(playhead, ts / 1000);
+        }
+        requestAnimationFrame(loop);
+      }
+
+      const rc = $("replayCanvas");
+      rc.addEventListener("pointerdown", (e)=>{ isDragging=true; dragX=e.clientX; dragY=e.clientY; rc.setPointerCapture(e.pointerId); });
+      rc.addEventListener("pointermove", (e)=>{
+        if(!isDragging) return;
+        camAzim -= (e.clientX-dragX)*0.008;
+        camElev = Math.max(-1.45, Math.min(1.45, camElev+(e.clientY-dragY)*0.006));
+        dragX=e.clientX; dragY=e.clientY;
+      });
+      rc.addEventListener("pointerup", ()=>{ isDragging=false; });
+
+      document.querySelectorAll("[data-cam]").forEach((btn)=>{
+        btn.addEventListener("click", ()=>{
+          document.querySelectorAll("[data-cam]").forEach((b)=>b.classList.remove("active"));
+          btn.classList.add("active"); camMode = btn.dataset.cam;
+          if (camMode==="iso"){camAzim=-0.78;camElev=0.38;}
+          if (camMode==="top"){camAzim=0;camElev=Math.PI/2-0.01;}
+          if (camMode==="side"){camAzim=0;camElev=0;}
+          if (camMode==="chase"){camAzim=-0.65;camElev=0.28;}
+        });
+      });
+
+      $("btnToggleSensorBox").addEventListener("click", ()=>{
+        const hidden = $("sensorInputBody").classList.toggle("hidden");
+        $("sensorBoxArrow").textContent = hidden ? "SHOW" : "HIDE";
+      });
+      $("btnRun").addEventListener("click", ()=>runCurrent(false));
+      $("btnRandomCsv").addEventListener("click", ()=>{ activeCsvIdx=(activeCsvIdx+1+Math.floor(Math.random()*(CSV_COUNT-1)))%CSV_COUNT; runCurrent(true); });
+      $("btnRandomMissile").addEventListener("click", ()=>{ randomizeMissileForCsv(); runCurrent(false); });
+      $("btnPlayPause").addEventListener("click", ()=>{ if(!sim)return; isPlaying=!isPlaying; $("btnPlayPause").textContent=isPlaying?"Pause":"Play"; });
+      $("btnReplay").addEventListener("click", ()=>{ playhead=0; pauseTimer=0; outcomeRevealed=false; $("outcomeBanner").classList.add("hidden"); isPlaying=true; $("btnPlayPause").textContent="Pause"; });
+      $("btnToggleLoop").addEventListener("click", ()=>{ loopEnabled=!loopEnabled; $("btnToggleLoop").textContent=`Loop: ${loopEnabled?"ON":"OFF"}`; $("btnToggleLoop").classList.toggle("active",loopEnabled); });
+      $("btnToggleOrbit").addEventListener("click", ()=>{ autoOrbit=!autoOrbit; $("btnToggleOrbit").textContent=`Auto-Orbit: ${autoOrbit?"ON":"OFF"}`; });
+      $("scrubSlider").addEventListener("input", (e)=>{ playhead=parseFloat(e.target.value)||0; pauseTimer=0; isPlaying=false; $("btnPlayPause").textContent="Play"; });
+      $("btnDlInputCsv").addEventListener("click", ()=>{ const csv=CSV_POOL[activeCsvIdx]; downloadText(`target_sensor_input_${csv.id}.csv`, formatInputCsv(csv)); });
+      $("btnDlAllInputCsv").addEventListener("click", ()=>{
+        const all = CSV_POOL.map((c)=>`# DATASET ${c.id}\n`+formatInputCsv(c)).join("\n\n");
+        downloadText("all_16_target_sensor_inputs.csv", all);
+      });
+      $("btnDlOutputCsv").addEventListener("click", downloadOutputCsv);
+
+      init3x3Matrices();
+      initCards();
+      randomizeMissileForCsv();
+      runCurrent(true);
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>
